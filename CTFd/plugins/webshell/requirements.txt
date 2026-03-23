@@ -1,0 +1,4 @@
+# WebShell plugin dependencies
+flask-socketio>=5.3.0
+gevent-websocket>=0.10.1
+docker>=6.0.0

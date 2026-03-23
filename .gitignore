@@ -1,0 +1,56 @@
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# SSL certificates (sensitive)
+/etc/letsencrypt/
+certbot/conf/
+certbot/www/
+
+# Database files
+*.sql
+*.sqlite
+*.sqlite3
+db_data/
+
+# Logs
+*.log
+logs/
+log/
+
+# Docker volumes
+volumes/
+*_data/
+
+# Build artifacts
+*.pyc
+__pycache__/
+*.pyo
+*.egg-info/
+dist/
+build/
+
+# Challenge binaries (distribute separately)
+challenges/*/dist/
+challenges/*/src/flag.txt
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Backup files
+*.backup
+*.bak

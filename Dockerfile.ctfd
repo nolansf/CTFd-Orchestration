@@ -1,0 +1,30 @@
+FROM ctfd/ctfd:latest
+USER root
+
+# Copy all plugins
+COPY CTFd/plugins/webshell  /opt/CTFd/CTFd/plugins/webshell
+COPY CTFd/plugins/containers /opt/CTFd/CTFd/plugins/containers
+
+# Copy all themes
+COPY CTFd/themes /opt/CTFd/CTFd/themes
+
+# Fix ownership so default CTFd user can access everything
+RUN chown -R 1001:1001 /opt/CTFd/CTFd/plugins/webshell \
+ && chown -R 1001:1001 /opt/CTFd/CTFd/plugins/containers \
+ && chown -R 1001:1001 /opt/CTFd/CTFd/themes
+
+# Install gevent-websocket into the venv that gunicorn actually uses
+RUN /opt/venv/bin/pip install --no-cache-dir eventlet
+
+# Install plugin requirements into the same venv
+RUN find /opt/CTFd/CTFd/plugins/webshell -name "requirements.txt" \
+        -exec /opt/venv/bin/pip install --no-cache-dir -r {} \; \
+ && find /opt/CTFd/CTFd/plugins/containers -name "requirements.txt" \
+        -exec /opt/venv/bin/pip install --no-cache-dir -r {} \;
+
+# Gunicorn timeout fix 
+RUN sed -i 's|exec gunicorn|exec gunicorn --timeout 0 --keep-alive 80|g' \
+    /opt/CTFd/docker-entrypoint.sh
+
+USER 1001
+WORKDIR /opt/CTFd

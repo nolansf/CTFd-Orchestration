@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebShell - {{ Configs.ctf_name }}</title>
+
+    {# ── Inject CTFd's window.init so csrfNonce and other globals are available ── #}
+    <script type="text/javascript">
+        window.init = {
+            'urlRoot':       "{{ request.script_root }}",
+            'csrfNonce':     "{{ Session.nonce }}",
+            'userMode':      "{{ Configs.user_mode }}",
+            'userId':        {{ Session.id }},
+            'userName':      {{ User.name | tojson }},
+            'teamId':        {{ Team.id | tojson }},
+            'teamName':      {{ Team.name | tojson }},
+        };
+    </script>
+    
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css" />
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xterm-addon-search@0.13.0/lib/xterm-addon-search.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xterm-addon-web-links@0.9.0/lib/xterm-addon-web-links.min.js"></script>
+    
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: 'SF Mono', Monaco, 'Cascadia Code', Consolas, monospace;
+            background: #1e1e1e;
+            color: #d4d4d4;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        /* ── Breadcrumb nav ── */
+        .breadcrumb-bar {
+            background: #1a1a1a;
+            border-bottom: 1px solid #2a2a2a;
+            padding: 5px 16px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+            font-size: 11px;
+        }
+        .bc-link {
+            color: #6e9fd1;
+            text-decoration: none;
+            padding: 2px 6px;
+            border-radius: 3px;
+            transition: background .12s, color .12s;
+            white-space: nowrap;
+        }
+        .bc-link:hover { background: #2a2a2a; color: #9ec8ff; text-decoration: none; }
+        .bc-sep   { color: #444; user-select: none; }
+        .bc-spacer{ flex: 1; }
+        .bc-current {
+            color: #666; font-style: italic; padding: 2px 6px;
+        }
+
+        /* ── Header ── */
+        .header {
+            background: #2d2d2d;
+            border-bottom: 1px solid #3e3e3e;
+            padding: 8px 16px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-shrink: 0;
+            gap: 12px;
+        }
+
+        .header-left { display: flex; align-items: center; gap: 12px; }
+
+        .header h1 { font-size: 15px; font-weight: 500; color: #fff; white-space: nowrap; }
+
+        .status-indicator { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+
+        .status-dot {
+            width: 8px; height: 8px;
+            border-radius: 50%;
+            background: #28a745;
+            flex-shrink: 0;
+        }
+        .status-dot.disconnected { background: #dc3545; }
+        .status-dot.connecting   { background: #ffc107; animation: blink 1s infinite; }
+        .status-dot.connected    { animation: pulse 2s infinite; }
+
+        @keyframes pulse { 0%,100%{opacity:1}50%{opacity:.4} }
+        @keyframes blink { 0%,100%{opacity:1}50%{opacity:.1} }
+
+        .header-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+        .btn {
+            background: #3a3a3a; color: #d4d4d4;
+            border: 1px solid #555; padding: 5px 12px;
+            border-radius: 3px; cursor: pointer;
+            font-size: 12px; white-space: nowrap;
+            transition: background .15s;
+        }
+        .btn:hover { background: #4a4a4a; }
+        .btn-primary { background: #0e639c; border-color: #0e639c; color: #fff; }
+        .btn-primary:hover { background: #1177bb; }
+        .btn-danger  { background: #6b1a1a; border-color: #c0392b; color: #ff6b6b; }
+        .btn-danger:hover  { background: #8b2020; }
+
+        /* ── Layout ── */
+        .main-container { display: flex; flex: 1; overflow: hidden; }
+
+        /* ── Sidebar ── */
+        .sidebar {
+            width: 220px;
+            background: #252526;
+            border-right: 1px solid #3e3e3e;
+            display: flex;
+            flex-direction: column;
+            flex-shrink: 0;
+            overflow-y: auto;
+            transition: width .2s;
+        }
+        .sidebar.collapsed { width: 0; overflow: hidden; }
+
+        .sidebar-section { padding: 12px; border-bottom: 1px solid #3e3e3e; }
+        .sidebar-section h3 {
+            font-size: 10px; text-transform: uppercase;
+            color: #777; margin-bottom: 8px; font-weight: 700; letter-spacing: .06em;
+        }
+
+        .info-row {
+            display: flex; justify-content: space-between;
+            font-size: 11px; margin-bottom: 6px; gap: 8px;
+        }
+        .info-row .lbl { color: #777; flex-shrink: 0; }
+        .info-row .val { color: #d4d4d4; font-family: monospace; text-overflow: ellipsis; overflow: hidden; }
+
+        .quick-cmd {
+            padding: 6px 8px; font-size: 11px;
+            cursor: pointer; border-radius: 3px;
+            display: flex; align-items: center; gap: 6px;
+            color: #4ec9b0; margin-bottom: 2px;
+        }
+        .quick-cmd:hover { background: #2a2d2e; }
+
+        .hint-line { font-size: 11px; color: #666; line-height: 1.7; }
+        .hint-line kbd {
+            background: #3e3e3e; padding: 1px 5px;
+            border-radius: 2px; font-size: 10px;
+        }
+
+        /* ── Terminal area ── */
+        .terminal-wrapper {
+            flex: 1; display: flex;
+            flex-direction: column;
+            background: #1e1e1e;
+            position: relative;
+            min-width: 0;
+        }
+
+        /* Search bar */
+        .search-bar {
+            display: none;
+            background: #2d2d2d;
+            border-bottom: 1px solid #3e3e3e;
+            padding: 6px 12px;
+            align-items: center;
+            gap: 8px;
+            flex-shrink: 0;
+        }
+        .search-bar.visible { display: flex; }
+        .search-bar input {
+            background: #1e1e1e; border: 1px solid #555;
+            color: #d4d4d4; padding: 4px 8px;
+            border-radius: 3px; font-size: 12px;
+            width: 220px; outline: none;
+        }
+        .search-bar input:focus { border-color: #0e639c; }
+        .search-count { font-size: 11px; color: #777; min-width: 60px; }
+
+        #terminal { flex: 1; padding: 6px; }
+
+        /* ── Overlay ── */
+        .overlay {
+            position: absolute; inset: 0;
+            background: rgba(20,20,20,.93);
+            display: flex; flex-direction: column;
+            justify-content: center; align-items: center;
+            z-index: 100; gap: 12px;
+        }
+        .overlay.hidden { display: none; }
+        .overlay-icon { font-size: 40px; }
+        .overlay h2 { font-size: 20px; color: #fff; }
+        .overlay p  { color: #888; font-size: 13px; text-align: center; max-width: 380px; }
+        .spinner {
+            width: 36px; height: 36px;
+            border: 3px solid #3e3e3e;
+            border-top-color: #0e639c;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+        .overlay.team-error {
+            background: rgba(30, 30, 30, 0.97);
+            border-top: 3px solid #ffc107;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* ── Status bar ── */
+        .statusbar {
+            background: #007acc; color: #fff;
+            padding: 2px 12px; font-size: 11px;
+            display: flex; justify-content: space-between;
+            align-items: center; flex-shrink: 0;
+        }
+        .statusbar .right { display: flex; gap: 16px; }
+
+        /* ── Toast ── */
+        .toast-container {
+            position: fixed; bottom: 40px; right: 20px;
+            display: flex; flex-direction: column; gap: 8px;
+            z-index: 999;
+        }
+        .toast {
+            background: #2d2d2d; border: 1px solid #555;
+            padding: 10px 16px; border-radius: 4px;
+            font-size: 12px; color: #d4d4d4;
+            animation: slideIn .2s ease;
+            max-width: 300px;
+        }
+        .toast.success { border-color: #28a745; color: #5cb85c; }
+        .toast.error   { border-color: #dc3545; color: #e07070; }
+        @keyframes slideIn { from{transform:translateX(30px);opacity:0} to{transform:translateX(0);opacity:1} }
+
+        /* ── Scrollbar ── */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #1e1e1e; }
+        ::-webkit-scrollbar-thumb { background: #424242; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #555; }
+    </style>
+</head>
+<body>
+
+<!-- Back-nav breadcrumb -->
+<div class="breadcrumb-bar">
+    <a class="bc-link" href="/">🏠 Home</a>
+    <span class="bc-sep">/</span>
+    <a class="bc-link" href="/challenges">Challenges</a>
+    <span class="bc-sep">/</span>
+    <a class="bc-link" href="/scoreboard">Scoreboard</a>
+    <span class="bc-sep">/</span>
+    <a class="bc-link" href="/teams">Teams</a>
+    <span class="bc-spacer"></span>
+    <span class="bc-current">Terminal</span>
+</div>
+
+<!-- Header -->
+<div class="header">
+    <div class="header-left">
+        <button class="btn" id="sidebar-toggle" onclick="toggleSidebar()" title="Toggle sidebar (tips &amp; tricks)">☰</button>
+        <h1>🐚 CTF WebShell</h1>
+        <div class="status-indicator">
+            <span class="status-dot connecting" id="status-dot"></span>
+            <span id="status-text">Connecting...</span>
+        </div>
+    </div>
+    <div class="header-right">
+        <span id="user-badge" style="font-size:12px;color:#888;"></span>
+        <button class="btn" onclick="toggleSearch()" title="Search (Ctrl+F)">🔍 Search</button>
+        <button class="btn" onclick="clearTerminal()">🗑 Clear</button>
+        <button class="btn btn-primary" onclick="reconnect()">↺ Reconnect</button>
+        <button class="btn btn-danger" onclick="resetContainer()">⚠ Reset Container</button>
+    </div>
+</div>
+
+<!-- Main -->
+<div class="main-container">
+
+    <!-- Sidebar (collapsed by default, tips & tricks) -->
+    <div class="sidebar collapsed" id="sidebar">
+        <div class="sidebar-section">
+            <h3>Container</h3>
+            <div class="info-row"><span class="lbl">User</span><span class="val" id="inf-user">—</span></div>
+            <div class="info-row"><span class="lbl">ID</span><span class="val" id="inf-id">—</span></div>
+            <div class="info-row"><span class="lbl">Status</span><span class="val" id="inf-status">—</span></div>
+            <div class="info-row"><span class="lbl">Sessions</span><span class="val" id="inf-sessions">—</span></div>
+        </div>
+
+        <div class="sidebar-section">
+            <h3>Shell Shortcuts</h3>
+            <div class="hint-line">
+                <kbd>Ctrl+C</kbd> Interrupt running process<br>
+                <kbd>Ctrl+D</kbd> EOF / exit shell<br>
+                <kbd>Ctrl+L</kbd> Clear screen<br>
+                <kbd>Ctrl+F</kbd> Search terminal output<br>
+                <kbd>Tab</kbd> Autocomplete path/cmd<br>
+                <kbd>↑ ↓</kbd> Browse command history<br>
+                <kbd>Alt+.</kbd> Paste last argument<br>
+            </div>
+        
+        </div>
+    </div>
+
+    <!-- Terminal -->
+    <div class="terminal-wrapper">
+        <!-- Search bar -->
+        <div class="search-bar" id="search-bar">
+            <input type="text" id="search-input" placeholder="Search terminal output…" oninput="doSearch()" onkeydown="searchKeydown(event)">
+            <span class="search-count" id="search-count"></span>
+            <button class="btn" onclick="searchNext()">▼ Next</button>
+            <button class="btn" onclick="searchPrev()">▲ Prev</button>
+            <button class="btn" onclick="toggleSearch()">✕</button>
+        </div>
+
+        <div id="terminal"></div>
+
+        <!-- Overlay -->
+        <div class="overlay" id="overlay">
+            <div class="spinner" id="spinner"></div>
+            <div class="overlay-icon" id="overlay-icon" style="display:none">⚠️</div>
+            <h2 id="overlay-title">Connecting…</h2>
+            <p id="overlay-msg">Establishing connection to your container</p>
+            <button class="btn btn-primary" id="overlay-btn" onclick="startShell()" style="display:none">▶ Start Shell</button>
+        </div>
+    </div>
+</div>
+
+<!-- Status bar -->
+<div class="statusbar">
+    <span id="sb-left">WebShell</span>
+    <div class="right">
+        <span id="sb-cols">80×24</span>
+        <span id="sb-team"></span>
+    </div>
+</div>
+
+<!-- Toasts -->
+<div class="toast-container" id="toasts"></div>
+
+<script>
+let socket = null, term = null, fitAddon = null, searchAddon = null;
+let isConnected = false;
+let sidebarOpen = false;
+
+// ── CTFd API fetch helper ──────────────────────────────────────────────────
+// Mirrors CTFd.fetch(): sends Content-Type + CSRF-Token on state-changing
+// requests, which CTFd's CSRF middleware requires on all POST/PUT/DELETE.
+function ctfdFetch(url, options = {}) {
+    const method = (options.method || 'GET').toUpperCase();
+    const needsCsrf = !['GET', 'HEAD', 'OPTIONS', 'TRACE'].includes(method);
+    const headers = Object.assign({}, options.headers || {});
+    if (needsCsrf) {
+        headers['Content-Type'] = headers['Content-Type'] || 'application/json';
+        headers['CSRF-Token']   = (window.init && window.init.csrfNonce) || '';
+    }
+    return fetch(url, Object.assign({}, options, {
+        credentials: 'same-origin',
+        headers,
+    }));
+}
+
+// ── Terminal init ──────────────────────────────────────────────────────────
+
+function initTerminal() {
+    term = new Terminal({
+        cursorBlink: true,
+        cursorStyle: 'block',
+        fontSize: 14,
+        fontFamily: '"SF Mono", Monaco, "Cascadia Code", Consolas, monospace',
+        theme: {
+            background:'#1e1e1e', foreground:'#d4d4d4', cursor:'#d4d4d4',
+            selectionBackground:'#264f78',
+            black:'#000000', red:'#cd3131', green:'#0dbc79', yellow:'#e5e510',
+            blue:'#2472c8', magenta:'#bc3fbc', cyan:'#11a8cd', white:'#e5e5e5',
+            brightBlack:'#666', brightRed:'#f14c4c', brightGreen:'#23d18b',
+            brightYellow:'#f5f543', brightBlue:'#3b8eea', brightMagenta:'#d670d6',
+            brightCyan:'#29b8db', brightWhite:'#e5e5e5',
+        },
+        scrollback: 20000,
+        allowProposedApi: true,
+    });
+
+    fitAddon = new FitAddon.FitAddon();
+    searchAddon = new SearchAddon.SearchAddon();
+    const webLinksAddon = new WebLinksAddon.WebLinksAddon();
+
+    term.loadAddon(fitAddon);
+    term.loadAddon(searchAddon);
+    term.loadAddon(webLinksAddon);
+    term.open(document.getElementById('terminal'));
+    fitAddon.fit();
+    updateStatusBar();
+
+    term.onData(data => {
+        if (socket && isConnected) socket.emit('shell_input', { data });
+    });
+
+    window.addEventListener('resize', () => {
+        fitAddon.fit();
+        updateStatusBar();
+        if (socket && isConnected) {
+            socket.emit('shell_resize', { cols: term.cols, rows: term.rows });
+        }
+    });
+
+    // Ctrl+F → search
+    term.attachCustomKeyEventHandler(e => {
+        if (e.ctrlKey && e.key === 'f') { toggleSearch(); return false; }
+        return true;
+    });
+}
+
+function updateStatusBar() {
+    if (term) document.getElementById('sb-cols').textContent = `${term.cols}×${term.rows}`;
+}
+
+// ── WebSocket ──────────────────────────────────────────────────────────────
+
+function connectSocket() {
+    setStatus('connecting', 'Connecting…');
+    showOverlay('Connecting…', 'Establishing connection to your container');
+
+    socket = io('/shell', { path: '/socket.io', transports: ['websocket', 'polling'] });
+
+    socket.on('connect', () => {
+        setStatus('connected', 'Connected');
+        startShell();
+    });
+
+    socket.on('disconnect', reason => {
+        isConnected = false;
+        socket = null;
+
+        // Reason strings from Engine.IO 6.x / Socket.IO 4.x:
+        //   'ping timeout'          — idle timeout (no pong received)
+        //   'transport close'       — TCP closed (nginx timeout, network drop)
+        //   'transport error'       — low-level error
+        //   'io server disconnect'  — server called disconnect() explicitly
+        //   'io client disconnect'  — we called disconnect() (intentional)
+        const intentional = reason === 'io client disconnect';
+
+        if (!intentional) {
+            const reasonLabels = {
+                'ping timeout':    'Session timed out',
+                'transport close': 'Connection closed',
+                'transport error': 'Connection error',
+                'io server disconnect': 'Disconnected by server',
+            };
+            const label = reasonLabels[reason] || 'Disconnected';
+            setStatus('disconnected', label);
+            // shell_closed from the server may have already written to the
+            // terminal; only show the overlay if it hasn't
+            if (!document.getElementById('overlay').classList.contains('hidden')) return;
+            showOverlay(label, reasonLabels[reason]
+                ? 'Your session ended. Click Reconnect to start a new shell.'
+                : `Connection lost (${reason}). Click Reconnect to try again.`,
+                true);
+        } else {
+            setStatus('disconnected', 'Disconnected');
+        }
+    });
+
+    socket.on('connect_error', err => {
+        setStatus('disconnected', 'Error');
+        showOverlay('Connection Error', 'Failed to connect: ' + err.message, true);
+    });
+
+    socket.on('shell_ready', data => {
+        isConnected = true;
+        hideOverlay();
+        setStatus('connected', `Connected as ${data.user}`);
+        updateContainerInfo(data);
+        term.focus();
+        toast(`Shell ready — connected as ${data.user}`, 'success');
+    });
+
+    socket.on('shell_output', data => {
+        if (data.data) term.write(atob(data.data));
+    });
+
+    socket.on('shell_closed', data => {
+        isConnected = false;
+        // Use the pre-formatted terminal message if the server sent one,
+        // otherwise fall back to the plain message string
+        const termMsg = data.terminal
+            ? data.terminal
+            : `\r\n\x1b[33m[Session ended: ${data.message}]\x1b[0m\r\n`;
+        term.write(termMsg);
+        setStatus('disconnected', data.message || 'Session ended');
+        showOverlay(data.message || 'Session Ended',
+            'Your session has ended. Click Reconnect to start a new shell.',
+            true);
+    });
+
+    socket.on('error', data => {
+        const msg = data.message || 'Unknown error';
+        // Team/auth errors come in before shell_start — show a clear prompt
+        if (data.type === 'team_required') {
+            document.getElementById('overlay-title').textContent =
+                'Team Required';
+
+            document.getElementById('overlay-msg').textContent =
+                'You must join or create a team before using the shell.';
+
+            document.getElementById('overlay-btn').textContent =
+                'Go to Teams';
+
+            document.getElementById('overlay-btn').onclick =
+                () => window.location.href = '/teams';
+
+            document.getElementById('overlay').style.display = 'flex';
+            return;
+        } else {
+            term.write(`\r\n\x1b[31m[Error: ${msg}]\x1b[0m\r\n`);
+            toast(msg, 'error');
+        }
+    });
+}
+
+function startShell() {
+    if (!socket) return;
+    showOverlay('Starting Shell…', 'Creating your container — this may take a moment');
+    socket.emit('shell_start', { cols: term.cols, rows: term.rows });
+}
+
+// ── Actions ────────────────────────────────────────────────────────────────
+
+function reconnect() {
+    // If fully connected and shell is ready — just focus, no new bash needed
+    if (isConnected && socket && socket.connected) {
+        term.focus();
+        toast('Already connected — terminal focused', 'success');
+        return;
+    }
+
+    // Disconnect cleanly first so the server kills the existing bash process
+    // before we ask for a new one.  skip if socket never existed.
+    if (socket) {
+        socket.disconnect();
+        socket = null;
+    }
+
+    isConnected = false;
+    term.clear();
+    connectSocket();
+}
+
+function clearTerminal() {
+    term.clear();
+}
+
+function resetContainer() {
+    if (!confirm('⚠ This will destroy your container and all unsaved work.\n\nContinue?')) return;
+    ctfdFetch('/api/v1/webshell/stop', { method: 'POST' })
+        .then(r => r.json())
+        .then(d => {
+            toast(d.success ? 'Container reset — reconnecting…' : 'Reset failed: ' + d.message,
+                  d.success ? 'success' : 'error');
+            if (d.success) setTimeout(reconnect, 1200);
+        })
+        .catch(() => toast('Reset failed', 'error'));
+}
+
+function sendCommand(cmd) {
+    if (socket && isConnected) {
+        socket.emit('shell_input', { data: cmd + '\r' });
+        term.focus();
+    } else {
+        toast('Shell not connected', 'error');
+    }
+}
+
+// ── Search ─────────────────────────────────────────────────────────────────
+
+function toggleSearch() {
+    const bar = document.getElementById('search-bar');
+    bar.classList.toggle('visible');
+    if (bar.classList.contains('visible')) {
+        document.getElementById('search-input').focus();
+    } else {
+        searchAddon.clearDecorations();
+        document.getElementById('search-count').textContent = '';
+    }
+}
+
+function doSearch() {
+    const q = document.getElementById('search-input').value;
+    if (!q) { searchAddon.clearDecorations(); return; }
+    const found = searchAddon.findNext(q, { incremental: true });
+    document.getElementById('search-count').textContent = found ? '' : 'Not found';
+}
+
+function searchNext() {
+    const q = document.getElementById('search-input').value;
+    if (q) searchAddon.findNext(q);
+}
+
+function searchPrev() {
+    const q = document.getElementById('search-input').value;
+    if (q) searchAddon.findPrevious(q);
+}
+
+function searchKeydown(e) {
+    if (e.key === 'Enter') searchNext();
+    if (e.key === 'Escape') toggleSearch();
+}
+
+// ── Sidebar ────────────────────────────────────────────────────────────────
+
+function toggleSidebar() {
+    sidebarOpen = !sidebarOpen;
+    document.getElementById('sidebar').classList.toggle('collapsed', !sidebarOpen);
+    setTimeout(() => { fitAddon.fit(); updateStatusBar(); }, 220);
+}
+
+// ── UI helpers ─────────────────────────────────────────────────────────────
+
+function setStatus(state, text) {
+    const dot = document.getElementById('status-dot');
+    dot.className = 'status-dot ' + state;
+    document.getElementById('status-text').textContent = text;
+    document.getElementById('sb-left').textContent = 'WebShell — ' + text;
+}
+
+function updateContainerInfo(info) {
+    document.getElementById('inf-user').textContent    = info.user || '—';
+    document.getElementById('inf-id').textContent      = (info.container_id || '').substring(0,12) || '—';
+    document.getElementById('inf-status').textContent  = 'Running';
+    document.getElementById('user-badge').textContent  = '👤 ' + (info.user || '');
+    document.getElementById('sb-team').textContent     = 'Team ' + (info.team_id || '');
+
+    // Poll session count
+    fetch('/api/v1/webshell/status')
+        .then(r => r.json())
+        .then(d => {
+            document.getElementById('inf-sessions').textContent = d.active_sessions ?? '—';
+        }).catch(() => {});
+}
+
+function showOverlay(title, msg, showBtn = false) {
+    document.getElementById('overlay-title').textContent = title;
+    document.getElementById('overlay-msg').textContent   = msg;
+    document.getElementById('spinner').style.display     = showBtn ? 'none' : 'block';
+    document.getElementById('overlay-icon').style.display = showBtn ? 'block' : 'none';
+    document.getElementById('overlay-btn').style.display  = showBtn ? 'block' : 'none';
+    document.getElementById('overlay').classList.remove('hidden');
+}
+
+function hideOverlay() {
+    document.getElementById('overlay').classList.add('hidden');
+}
+
+function toast(msg, type = '') {
+    const el = document.createElement('div');
+    el.className = 'toast ' + type;
+    el.textContent = msg;
+    document.getElementById('toasts').appendChild(el);
+    setTimeout(() => el.remove(), 4000);
+}
+
+// ── Boot ───────────────────────────────────────────────────────────────────
+
+document.addEventListener('DOMContentLoaded', () => {
+    initTerminal();
+    connectSocket();
+});
+
+window.addEventListener('beforeunload', () => { if (socket) socket.disconnect(); });
+</script>
+</body>
+</html>

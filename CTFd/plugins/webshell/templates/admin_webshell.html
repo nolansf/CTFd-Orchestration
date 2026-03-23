@@ -1,0 +1,550 @@
+{% extends "admin/base.html" %}
+
+{% block title %}WebShell Manager{% endblock %}
+
+{% block content %}
+<div class="jumbotron">
+    <div class="container">
+        <h1>🐚 WebShell Manager</h1>
+        <p class="lead">Monitor containers, manage sessions, and configure shell behaviour.</p>
+    </div>
+</div>
+
+<div class="container-fluid px-4">
+
+    <!-- ── Stats ─────────────────────────────────────────────────────── -->
+    <div class="row mb-4">
+        <div class="col-md-3">
+            <div class="card text-white bg-primary h-100">
+                <div class="card-body text-center">
+                    <h2 id="stat-containers">—</h2>
+                    <p class="mb-0">Active Containers</p>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card text-white bg-success h-100">
+                <div class="card-body text-center">
+                    <h2 id="stat-sessions">—</h2>
+                    <p class="mb-0">Active Sessions</p>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card text-white bg-warning h-100">
+                <div class="card-body text-center">
+                    <h2 id="stat-idle">—</h2>
+                    <p class="mb-0">Idle Timeout (min)</p>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card text-white h-100" id="health-card" style="background:#17a2b8">
+                <div class="card-body text-center">
+                    <h2 id="stat-health">—</h2>
+                    <p class="mb-0">System Health</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ── Tabs ──────────────────────────────────────────────────────── -->
+    <ul class="nav nav-tabs mb-3" id="mainTabs">
+        <li class="nav-item"><a class="nav-link active" data-toggle="tab" href="#tab-containers">Containers</a></li>
+        <li class="nav-item"><a class="nav-link" data-toggle="tab" href="#tab-sessions">Sessions</a></li>
+        <li class="nav-item"><a class="nav-link" data-toggle="tab" href="#tab-exec">Command Exec</a></li>
+        <li class="nav-item"><a class="nav-link" data-toggle="tab" href="#tab-settings">Settings</a></li>
+    </ul>
+
+    <div class="tab-content">
+
+        <!-- ── Containers tab ──────────────────────────────────────── -->
+        <div class="tab-pane fade show active" id="tab-containers">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <div>
+                    <button class="btn btn-sm btn-secondary" onclick="refreshData()">🔄 Refresh</button>
+                    <button class="btn btn-sm btn-danger ml-2" onclick="cleanupAll()">🗑 Stop All Containers</button>
+                </div>
+                <small class="text-muted">Auto-refreshes every 15s</small>
+            </div>
+
+            <div class="card">
+                <div class="card-body p-0">
+                    <table class="table table-sm table-striped table-hover mb-0">
+                        <thead class="thead-dark">
+                            <tr>
+                                <th>Team ID</th>
+                                <th>Container Name</th>
+                                <th>Container ID</th>
+                                <th>Status</th>
+                                <th>User</th>
+                                <th>Sessions</th>
+                                <th>Created</th>
+                                <th>Last Access</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="containers-tbody">
+                            <tr><td colspan="9" class="text-center text-muted py-3">Loading…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- ── Sessions tab ────────────────────────────────────────── -->
+        <div class="tab-pane fade" id="tab-sessions">
+            <div class="mb-3">
+                <button class="btn btn-sm btn-secondary" onclick="refreshData()">🔄 Refresh</button>
+            </div>
+            <div class="card">
+                <div class="card-body p-0">
+                    <table class="table table-sm table-striped mb-0">
+                        <thead class="thead-dark">
+                            <tr>
+                                <th>Session ID</th>
+                                <th>Team ID</th>
+                                <th>Shell User</th>
+                                <th>Container ID</th>
+                            </tr>
+                        </thead>
+                        <tbody id="sessions-tbody">
+                            <tr><td colspan="4" class="text-center text-muted py-3">Loading…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- ── Exec tab ─────────────────────────────────────────────── -->
+        <div class="tab-pane fade" id="tab-exec">
+            <div class="card">
+                <div class="card-header"><strong>Run Command in Team Container</strong></div>
+                <div class="card-body">
+                    <div class="form-row align-items-end">
+                        <div class="col-md-2">
+                            <label class="small font-weight-bold">Team ID</label>
+                            <input type="number" id="exec-team-id" class="form-control form-control-sm" placeholder="1">
+                        </div>
+                        <div class="col-md-1">
+                            <label class="small font-weight-bold">Run as</label>
+                            <select id="exec-user" class="form-control form-control-sm">
+                                <option value="">team user</option>
+                                <option value="root">root</option>
+                            </select>
+                        </div>
+                        <div class="col-md-7">
+                            <label class="small font-weight-bold">Command</label>
+                            <input type="text" id="exec-command" class="form-control form-control-sm"
+                                   placeholder="e.g. ls /challenges"
+                                   onkeydown="if(event.key==='Enter') execCommand()">
+                        </div>
+                        <div class="col-md-2">
+                            <button class="btn btn-warning btn-sm btn-block" onclick="execCommand()">▶ Run</button>
+                        </div>
+                    </div>
+
+                    <div class="mt-3" id="exec-result" style="display:none">
+                        <div class="d-flex justify-content-between mb-1">
+                            <small class="font-weight-bold">Output</small>
+                            <small class="text-muted">Exit code: <span id="exec-exit-code">—</span></small>
+                        </div>
+                        <pre id="exec-output"
+                             class="bg-dark text-light p-3 rounded"
+                             style="max-height:400px;overflow-y:auto;font-size:12px;"></pre>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ── Settings tab ─────────────────────────────────────────── -->
+        <div class="tab-pane fade" id="tab-settings">
+            <div class="card">
+                <div class="card-header"><strong>WebShell Configuration</strong></div>
+                <div class="card-body">
+                    <p class="text-muted small mb-3">
+                        Changes take effect for <strong>new containers</strong>. Existing containers
+                        must be restarted to pick up resource limit changes.
+                    </p>
+
+                    <form id="settings-form">
+                        <h6 class="font-weight-bold text-uppercase text-muted mb-2">Container Image</h6>
+                        <div class="form-row mb-3">
+                            <div class="col-md-6">
+                                <label class="small">Docker Image</label>
+                                <input type="text" class="form-control form-control-sm"
+                                       name="webshell_image" id="cfg-image"
+                                       placeholder="ctf-webshell:latest">
+                                <small class="text-muted">Image used for team shell containers</small>
+                            </div>
+                        </div>
+
+                        <hr>
+                        <h6 class="font-weight-bold text-uppercase text-muted mb-2">Resource Limits</h6>
+                        <div class="form-row mb-3">
+                            <div class="col-md-3">
+                                <label class="small">Memory Limit</label>
+                                <input type="text" class="form-control form-control-sm"
+                                       name="webshell_memory" id="cfg-memory"
+                                       placeholder="256m">
+                                <small class="text-muted">e.g. 256m, 512m, 1g</small>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="small">CPU Limit (cores)</label>
+                                <input type="number" step="0.1" min="0.1" max="4"
+                                       class="form-control form-control-sm"
+                                       name="webshell_cpu" id="cfg-cpu"
+                                       placeholder="0.5">
+                                <small class="text-muted">Fractional cores allowed</small>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="small">PID Limit</label>
+                                <input type="number" class="form-control form-control-sm"
+                                       name="webshell_pids" id="cfg-pids"
+                                       placeholder="100">
+                                <small class="text-muted">Max processes per container</small>
+                            </div>
+                        </div>
+
+                        <hr>
+                        <h6 class="font-weight-bold text-uppercase text-muted mb-2">Session Management</h6>
+                        <div class="form-row mb-3">
+                            <div class="col-md-3">
+                                <label class="small">Idle Timeout (minutes)</label>
+                                <input type="number" class="form-control form-control-sm"
+                                       name="webshell_idle_timeout" id="cfg-idle"
+                                       placeholder="60">
+                                <small class="text-muted">Stop container after N idle minutes</small>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="small">Max Sessions per Team</label>
+                                <input type="number" class="form-control form-control-sm"
+                                       name="webshell_max_sessions" id="cfg-max-sessions"
+                                       placeholder="5">
+                                <small class="text-muted">Max concurrent WebSocket sessions</small>
+                            </div>
+                        </div>
+
+                        <hr>
+                        <h6 class="font-weight-bold text-uppercase text-muted mb-2">Network</h6>
+                        <div class="form-row mb-3">
+                            <div class="col-md-4">
+                                <label class="small">Challenge Network Name</label>
+                                <input type="text" class="form-control form-control-sm"
+                                       name="webshell_challenge_net" id="cfg-challenge-net"
+                                       placeholder="challenge_net">
+                                <small class="text-muted">Docker network for challenge access</small>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="small">Isolated Network Name</label>
+                                <input type="text" class="form-control form-control-sm"
+                                       name="webshell_isolated_net" id="cfg-isolated-net"
+                                       placeholder="webshell_isolated_net">
+                                <small class="text-muted">Internal-only Docker network</small>
+                            </div>
+                        </div>
+
+                        <hr>
+                        <h6 class="font-weight-bold text-uppercase text-muted mb-2">Docker Host</h6>
+                        <p class="text-muted small">
+                            Leave <strong>Docker Host</strong> blank to use the local Docker socket.
+                            Fill it in to run webshell containers on a <strong>remote VM</strong>.
+                            Run <code>setup_webshell_vm.sh</code> on the remote VM to generate TLS certs.
+                        </p>
+                        <div class="form-row mb-2">
+                            <div class="col-md-5">
+                                <label class="small">Docker Host URL</label>
+                                <input type="text" class="form-control form-control-sm"
+                                       name="webshell_docker_host" id="cfg-docker-host"
+                                       placeholder="tcp://192.168.1.50:2376  (blank = local socket)">
+                            </div>
+                            <div class="col-md-3 d-flex align-items-end">
+                                <button type="button" class="btn btn-sm btn-secondary"
+                                        onclick="testDockerConnection()">
+                                    🔌 Test Connection
+                                </button>
+                                <span id="docker-test-result" class="ml-2 small"></span>
+                            </div>
+                        </div>
+                        <div class="form-row mb-3">
+                            <div class="col-md-4">
+                                <label class="small">TLS CA Certificate</label>
+                                <textarea class="form-control form-control-sm" rows="3"
+                                          name="webshell_tls_ca_cert" id="cfg-tls-ca"
+                                          placeholder="Paste PEM content or enter file path e.g. /opt/ctfd-certs/ca.pem"></textarea>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="small">TLS Client Certificate</label>
+                                <textarea class="form-control form-control-sm" rows="3"
+                                          name="webshell_tls_client_cert" id="cfg-tls-cert"
+                                          placeholder="Paste PEM content or enter file path"></textarea>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="small">TLS Client Key</label>
+                                <textarea class="form-control form-control-sm" rows="3"
+                                          name="webshell_tls_client_key" id="cfg-tls-key"
+                                          placeholder="Paste PEM content or enter file path"></textarea>
+                            </div>
+                        </div>
+
+                        <hr>
+                        <h6 class="font-weight-bold text-uppercase text-muted mb-2">Features</h6>
+                        <div class="form-row mb-3">
+                            <div class="col-md-4">
+                                <div class="custom-control custom-switch">
+                                    <input type="checkbox" class="custom-control-input"
+                                           id="cfg-enabled" name="webshell_enabled">
+                                    <label class="custom-control-label" for="cfg-enabled">
+                                        Enable WebShell for participants
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="custom-control custom-switch">
+                                    <input type="checkbox" class="custom-control-input"
+                                           id="cfg-teams-only" name="webshell_teams_only">
+                                    <label class="custom-control-label" for="cfg-teams-only">
+                                        Require team membership
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <button type="button" class="btn btn-primary" onclick="saveSettings()">
+                            💾 Save Settings
+                        </button>
+                        <button type="button" class="btn btn-secondary ml-2" onclick="loadSettings()">
+                            ↺ Reset
+                        </button>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+    </div><!-- /tab-content -->
+</div>
+
+<script>
+const API = '/api/v1/webshell';
+
+// ── Data loading ───────────────────────────────────────────────────────────
+
+// CTFd CSRF token is at window.init.csrfNonce
+// The correct header name is 'CSRF-Token' (not X-CSRFToken)
+function getCsrfToken() {
+    return (window.init && window.init.csrfNonce) ? window.init.csrfNonce : '';
+}
+
+async function api(path, opts = {}) {
+    const method = (opts.method || 'GET').toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD') {
+        opts.headers = Object.assign({
+            'Content-Type': 'application/json',
+        }, opts.headers, {
+            'CSRF-Token': getCsrfToken(),
+        });
+    }
+    const r = await fetch(API + path, opts);
+    return r.json();
+}
+
+async function refreshData() {
+    // Health / stats
+    try {
+        const h = await api('/health');
+        document.getElementById('stat-health').textContent     = h.status || '?';
+        document.getElementById('stat-sessions').textContent   = h.active_sessions ?? '—';
+        document.getElementById('stat-containers').textContent = h.total_containers ?? '—';
+        const card = document.getElementById('health-card');
+        card.style.background = h.status === 'healthy' ? '#17a2b8' : '#dc3545';
+    } catch { document.getElementById('stat-health').textContent = 'error'; }
+
+    // Containers
+    try {
+        const d = await api('/admin/containers');
+        const tbody = document.getElementById('containers-tbody');
+        if (!d.containers?.length) {
+            tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted py-3">No containers running</td></tr>';
+        } else {
+            tbody.innerHTML = d.containers.map(c => `
+                <tr>
+                    <td>${c.team_id}</td>
+                    <td><code>${c.name || '—'}</code></td>
+                    <td><code>${(c.container_id||'').slice(0,12)}</code></td>
+                    <td><span class="badge badge-${c.status==='running'?'success':'secondary'}">${c.status||'?'}</span></td>
+                    <td><code>${c.team_user||'—'}</code></td>
+                    <td>${c.sessions ?? 0}</td>
+                    <td><small>${fmtDate(c.created)}</small></td>
+                    <td><small>${fmtDate(c.last_access)}</small></td>
+                    <td>
+                        <button class="btn btn-xs btn-warning" onclick="execForTeam(${c.team_id})">Exec</button>
+                        <button class="btn btn-xs btn-danger ml-1" onclick="stopContainer(${c.team_id})">Stop</button>
+                    </td>
+                </tr>`).join('');
+        }
+    } catch {
+        document.getElementById('containers-tbody').innerHTML =
+            '<tr><td colspan="9" class="text-center text-danger py-3">Failed to load</td></tr>';
+    }
+
+    // Sessions
+    try {
+        const d = await api('/admin/sessions');
+        const tbody = document.getElementById('sessions-tbody');
+        if (!d.sessions?.length) {
+            tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-3">No active sessions</td></tr>';
+        } else {
+            tbody.innerHTML = d.sessions.map(s => `
+                <tr>
+                    <td><code>${s.sid}</code></td>
+                    <td>${s.team_id}</td>
+                    <td><code>${s.user}</code></td>
+                    <td><code>${s.container_id}</code></td>
+                </tr>`).join('');
+        }
+    } catch {
+        document.getElementById('sessions-tbody').innerHTML =
+            '<tr><td colspan="4" class="text-center text-danger py-3">Failed to load</td></tr>';
+    }
+}
+
+// ── Actions ────────────────────────────────────────────────────────────────
+
+async function stopContainer(teamId) {
+    if (!confirm(`Stop container for team ${teamId}?`)) return;
+    const d = await api(`/admin/containers/${teamId}`, { method:'DELETE' });
+    showAlert(d.success ? 'success' : 'danger', d.message);
+    refreshData();
+}
+
+async function cleanupAll() {
+    if (!confirm('Stop ALL webshell containers?\n\nThis will disconnect every active shell session.')) return;
+    const d = await api('/admin/cleanup', { method:'POST' });
+    showAlert(d.success ? 'success' : 'danger', d.message);
+    refreshData();
+}
+
+async function execCommand() {
+    const teamId  = document.getElementById('exec-team-id').value;
+    const command = document.getElementById('exec-command').value;
+    const user    = document.getElementById('exec-user').value;
+
+    if (!teamId || !command) { alert('Team ID and command are required.'); return; }
+
+    const body = { command };
+    if (user) body.user = user;
+
+    const d = await api(`/admin/exec/${teamId}`, {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify(body),
+    });
+
+    document.getElementById('exec-result').style.display = 'block';
+    document.getElementById('exec-exit-code').textContent = d.exit_code ?? '—';
+    document.getElementById('exec-output').textContent    = d.output || d.message || '(no output)';
+}
+
+function execForTeam(teamId) {
+    // Switch to exec tab and pre-fill team ID
+    document.querySelector('[href="#tab-exec"]').click();
+    document.getElementById('exec-team-id').value = teamId;
+    document.getElementById('exec-command').focus();
+}
+
+// ── Settings ───────────────────────────────────────────────────────────────
+
+async function loadSettings() {
+    try {
+        const d = await api('/admin/settings');
+        if (!d.success) return;
+        const s = d.settings;
+        document.getElementById('cfg-docker-host').value    = s.webshell_docker_host  || '';
+        document.getElementById('cfg-tls-ca').value           = s.webshell_tls_ca_cert   || '';
+        document.getElementById('cfg-tls-cert').value         = s.webshell_tls_client_cert || '';
+        document.getElementById('cfg-tls-key').value          = s.webshell_tls_client_key  || '';
+        document.getElementById('cfg-image').value           = s.webshell_image        || '';
+        document.getElementById('cfg-memory').value          = s.webshell_memory        || '';
+        document.getElementById('cfg-cpu').value             = s.webshell_cpu           || '';
+        document.getElementById('cfg-pids').value            = s.webshell_pids          || '';
+        document.getElementById('cfg-idle').value            = s.webshell_idle_timeout  || '';
+        document.getElementById('cfg-max-sessions').value    = s.webshell_max_sessions  || '';
+        document.getElementById('cfg-challenge-net').value   = s.webshell_challenge_net || '';
+        document.getElementById('cfg-isolated-net').value    = s.webshell_isolated_net  || '';
+        document.getElementById('cfg-enabled').checked       = s.webshell_enabled === 'true';
+        document.getElementById('cfg-teams-only').checked    = s.webshell_teams_only === 'true';
+        document.getElementById('stat-idle').textContent     = s.webshell_idle_timeout || '—';
+    } catch { /* settings endpoint may not exist yet */ }
+}
+
+async function saveSettings() {
+    const settings = {
+        webshell_docker_host:   document.getElementById('cfg-docker-host').value,
+        webshell_tls_ca_cert:   document.getElementById('cfg-tls-ca').value,
+        webshell_tls_client_cert: document.getElementById('cfg-tls-cert').value,
+        webshell_tls_client_key:  document.getElementById('cfg-tls-key').value,
+        webshell_image:        document.getElementById('cfg-image').value,
+        webshell_memory:       document.getElementById('cfg-memory').value,
+        webshell_cpu:          document.getElementById('cfg-cpu').value,
+        webshell_pids:         document.getElementById('cfg-pids').value,
+        webshell_idle_timeout: document.getElementById('cfg-idle').value,
+        webshell_max_sessions: document.getElementById('cfg-max-sessions').value,
+        webshell_challenge_net:document.getElementById('cfg-challenge-net').value,
+        webshell_isolated_net: document.getElementById('cfg-isolated-net').value,
+        webshell_enabled:      String(document.getElementById('cfg-enabled').checked),
+        webshell_teams_only:   String(document.getElementById('cfg-teams-only').checked),
+    };
+
+    try {
+        const d = await api('/admin/settings', {
+            method:'POST',
+            headers:{'Content-Type':'application/json'},
+            body: JSON.stringify(settings),
+        });
+        showAlert(d.success ? 'success' : 'danger',
+                  d.success ? '✔ Settings saved. New containers will use updated config.' : d.message);
+    } catch(e) {
+        showAlert('danger', 'Failed to save: ' + e.message);
+    }
+}
+
+// ── Utilities ──────────────────────────────────────────────────────────────
+
+function fmtDate(iso) {
+    if (!iso) return '—';
+    try { return new Date(iso).toLocaleString(); } catch { return iso; }
+}
+
+function showAlert(type, msg) {
+    const el = document.createElement('div');
+    el.className = `alert alert-${type} alert-dismissible fade show`;
+    el.innerHTML = `${msg}<button type="button" class="close" data-dismiss="alert">&times;</button>`;
+    document.querySelector('.container-fluid').prepend(el);
+    setTimeout(() => el.remove(), 5000);
+}
+
+async function testDockerConnection() {
+    const el = document.getElementById('docker-test-result');
+    el.textContent = '⏳ Testing…';
+    el.style.color = '#888';
+    try {
+        const d = await api('/admin/docker-test', { method: 'POST' });
+        if (d.success) {
+            el.textContent = `✔ Connected — Docker ${d.docker_version}, ${d.containers_running} containers running`;
+            el.style.color = '#28a745';
+        } else {
+            el.textContent = '✘ ' + d.message;
+            el.style.color = '#dc3545';
+        }
+    } catch(e) {
+        el.textContent = '✘ Request failed';
+        el.style.color = '#dc3545';
+    }
+}
+
+// ── Boot ───────────────────────────────────────────────────────────────────
+refreshData();
+loadSettings();
+setInterval(refreshData, 15000);
+</script>
+{% endblock %}

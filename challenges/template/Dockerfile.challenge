@@ -1,0 +1,70 @@
+# ============================================================================
+# CTF Challenge Container Template
+# For use with: phannhat17/CTFd-Docker-Plugin
+# ============================================================================
+#
+# HOW THIS PLUGIN WORKS:
+#   1. You build this image on the Docker host:
+#        docker build -t myimage:latest .
+#   2. In CTFd Admin → Challenges → New Challenge → Container, enter:
+#        Image:         myimage:latest   (must match exactly what you built)
+#        Internal Port: 4444             (port your service listens on inside)
+#        Command:       (leave empty — your ENTRYPOINT handles startup)
+#        Connection:    tcp  or  http
+#   3. When a team clicks "Fetch Instance" the plugin calls:
+#        docker.containers.run(image, environment={"FLAG": "<generated>"}, ...)
+#   4. Your entrypoint reads $FLAG at startup and places it where needed.
+#
+# THE PLUGIN NEVER READS YOUR DOCKERFILE.
+# It only runs the pre-built image. EXPOSE is advisory only — always fill in
+# the Internal Port field in CTFd rather than relying on EXPOSE.
+#
+# ── Change every line marked  ← CHANGE  ─────────────────────────────────────
+
+# Base image — match your challenge's required glibc/OS:
+#   pwn (heap/stack, modern)   → ubuntu:22.04  (glibc 2.35)
+#   pwn (older libc required)  → ubuntu:20.04  (glibc 2.31)
+#   web                        → python:3.11-slim | node:20-slim | php:8.2-apache
+#   crypto / misc              → python:3.11-slim
+#   rev (static binary)        → ubuntu:22.04  or  alpine:3.19
+FROM ubuntu:22.04                                                      # ← CHANGE
+
+ARG DEBIAN_FRONTEND=noninteractive
+
+# ── System packages ───────────────────────────────────────────────────────────
+# Install only what the challenge service needs at runtime.
+# socat is used by the entrypoint for pwn/misc TCP challenges.
+# Remove it (and the entrypoint socat command) for web challenges.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        socat \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*                                     # ← CHANGE packages
+
+# ── Challenge user ────────────────────────────────────────────────────────────
+# uid 1337 is a CTF convention — easy to spot in /proc and ps output.
+# The service runs as this user after the entrypoint drops privileges.
+RUN groupadd -r ctf -g 1337 \
+ && useradd  -r -u 1337 -g ctf -s /bin/sh -M ctf
+
+# ── Challenge files ───────────────────────────────────────────────────────────
+WORKDIR /challenge
+COPY ./challenge/ /challenge/                                          # ← CHANGE source path
+
+# root owns the binary so the ctf user cannot overwrite or replace it.
+# Do NOT setuid — the plugin enforces resource limits on the ctf user.
+RUN chown -R root:ctf /challenge \
+ && chmod -R 750 /challenge
+
+# ── Entrypoint ────────────────────────────────────────────────────────────────
+# entrypoint.sh reads $FLAG injected by the plugin, writes it to /flag.txt,
+# then starts the challenge service.
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+# ── Exposed port ──────────────────────────────────────────────────────────────
+# Documentation only for this plugin — always set Internal Port in CTFd admin.
+EXPOSE 4444                                                            # ← CHANGE
+
+# Start as root so entrypoint can write /flag.txt, then drop to ctf user.
+USER root
+ENTRYPOINT ["/entrypoint.sh"]
